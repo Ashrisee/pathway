@@ -485,15 +485,6 @@ pw.io.fs.read('./sample_docs', format='binary', mode='static', with_metadata=Tru
                 return pw.Json(metadata_dict)
 
             metadatas = [remove_id(m) for m in metadatas]
-            if metadata_filter:
-                metadatas = [
-                    m
-                    for m in metadatas
-                    if jmespath.search(
-                        metadata_filter, m.as_dict(), options=_knn_lsh._glob_options
-                    )
-                ]
-
             if return_status:
                 metadatas = [
                     pw.Json(
@@ -506,7 +497,23 @@ pw.io.fs.read('./sample_docs', format='binary', mode='static', with_metadata=Tru
                             **m.as_dict(),
                         }
                     )
-                    for (m, status) in zip(metadatas, is_parsed)
+                    for m, status in zip(metadatas, is_parsed)
+                    if not metadata_filter
+                    or jmespath.search(
+                        metadata_filter,
+                        m.as_dict(),
+                        options=_knn_lsh._glob_options,
+                    )
+                ]
+            elif metadata_filter:
+                metadatas = [
+                    m
+                    for m in metadatas
+                    if jmespath.search(
+                        metadata_filter,
+                        m.as_dict(),
+                        options=_knn_lsh._glob_options,
+                    )
                 ]
 
             return metadatas
@@ -761,3 +768,4 @@ class DocumentStoreClient:
         request_headers = {"Content-Type": "application/json"}
         request_headers.update(self.additional_headers)
         return request_headers
+
