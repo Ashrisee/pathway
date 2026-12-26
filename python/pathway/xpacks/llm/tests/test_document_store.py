@@ -135,6 +135,57 @@ def test_async_embedder():
     _test_vs(fake_embeddings_model)
 
 
+def test_inputs_query_filters_keep_indexing_status():
+    @pw.udf
+    def fake_embeddings_model(x: str) -> list[float]:
+        return [1.0, 1.0, 0.0]
+
+    @pw.udf
+    def parser(contents: bytes) -> list[tuple[str, dict]]:
+        text = contents.decode()
+        return [] if text.startswith("unparsable") else [(text, {})]
+
+    docs = pw.debug.table_from_rows(
+        schema=pw.schema_from_types(data=bytes, _metadata=dict),
+        rows=[
+            (b"parsable a", {"path": "a.txt", "owner": "alice"}),
+            (b"unparsable b", {"path": "b.txt", "owner": "bob"}),
+            (b"parsable c", {"path": "c.txt", "owner": "bob"}),
+        ],
+    )
+    document_store = DocumentStore(
+        docs,
+        retriever_factory=BruteForceKnnFactory(
+            dimensions=3,
+            reserved_space=10,
+            embedder=fake_embeddings_model,
+            metric=BruteForceKnnMetricKind.COS,
+        ),
+        parser=parser,
+    )
+
+    queries = pw.debug.table_from_rows(
+        schema=DocumentStore.InputsQuerySchema,
+        rows=[("owner == `bob`", None, True), (None, "b.txt", True)],
+    )
+    results = document_store.inputs_query(queries)
+    _, columns = pw.debug.table_to_dicts(results)
+
+    result_lists = [
+        sorted(
+            (document["path"].value, document["_indexing_status"].value)
+            for document in result.value
+        )
+        for result in columns["result"].values()
+    ]
+    assert sorted(result_lists) == sorted(
+        [
+            [("b.txt", "INGESTED"), ("c.txt", "INDEXED")],
+            [("b.txt", "INGESTED")],
+        ]
+    )
+
+
 @pytest.mark.parametrize(
     "glob_filter",
     [
@@ -762,3 +813,4 @@ def test_document_store_client_accepts_all_timeout_forms():
 
     with pytest.raises(ValueError, match="'timeout' must be positive"):
         DocumentStoreClient(host="localhost", port=8080, timeout=0)
+
